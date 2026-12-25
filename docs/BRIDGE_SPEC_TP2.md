@@ -12,8 +12,14 @@ This document specifies the minimal C/CUDA ABI and tensor pipeline required to c
 | Bit-exact BF16 GEMV | `XBT1` (`k_xbt1_gemv`, `1.29×` vs BF16, `err < 1e-6`) | `bahira/xeno-osfs` | Row/column sharding wrapper for `lm_head` & MoE routers |
 | Lossy trellis GEMV | `TCQ8` (`2.375 bpp`, `k_tcq8_gemv`, `cos ≈ 0.947`) | `bahira/xeno-osfs` | Hessian/GPTQ-calibrated packer + fused `FWHT-128` epilogue |
 | Long-ctx exact KV pruning | `XPv4` chunk-AABB (`C=16`, `τ = m - 18`) | `bahira/xeno` | Paged KV-cache sidecar (`lo_fp16[page]`, `hi_fp16[page]`) |
+| Real EXL3 baseline | `tf_exl3_linear_*` decode-row GEMV (`mul1` codebook, Hadamard-128) | `TensorFold` (Apache-2.0, vendored in `cuda/exl3_decode.cuh`) | Benchmark reference in `cuda/exl3_decode_bench.cu` + `scripts/exl3_dequant.py` |
 | Collective sync | — (none in `bahira/*` yet) | *new* | `NCCL` `ncclAllReduce` over dual-Spark 200GbE / RoCEv2 |
 | HTTP/SSE streaming API | OpenAI-compatible loop (`TensorFold` is MLX/Zig) | *new* | Continuous batching scheduler + SSE token emitter |
+
+**Implemented in this repo (C99 host reference, unit-tested in CI):**
+- `include/xeno_tp2_bridge.h` + `src/serve_bridge_manifest.c`: rank-local shard planner (`xtb_plan_shard`), TSV manifest lookup (`xtb_manifest_find_shard`), and paged KV chunk-AABB sidecar (`xtb_kv_aabb_update`, `xtb_kv_aabb_upper_bound`, `xtb_kv_aabb_prune_chunks`).
+- `scripts/exl3_dequant.py`: numpy reference EXL3 decoder (all 3 codebooks, bit-exact against `exl3_oracle.bin`) + raw BF16 / `EXL3LYR1` bundle export for single real layers.
+- `cuda/exl3_decode_bench.cu`: standalone real EXL3 decode-row GEMV baseline (`mul1`, `K2 ∈ {6,8,10,12}`, `WK ∈ {4,8}`, `<256 MiB` VRAM guard) matching `scripts/exl3_dequant.py` within `rel_l2 ≈ 1.6e-3` (`cos ≈ 0.999999`).
 
 ---
 
@@ -80,5 +86,5 @@ For `C = 16` tokens per chunk and `D = 128` (`FP16`):
 | `XPv4` KV-page | Long-context decode (`T >= 131K`) | `>= 1.5×` layer speedup on real prompt KV |
 | `XBT1` linear | `max_abs_err` vs BF16 | `< 1e-5` (bit-exact exponent lookup) |
 | `XBT1` linear | End-to-end layer latency | `>= 1.15×` faster than BF16 baseline |
-| `TCQ8` linear | Byte ratio vs serving baseline | `baseline_bpw > 2.375` (NO-GO vs `1.55 bpw`!) |
-| `TCQ8` linear | End-to-end (`+FWHT-128`) & quality | Beats baseline kernel AND `cos >= 0.99` / PPL drift `< 0.5%` |
+| `TCQ8` linear | Byte ratio vs serving baseline | `baseline_bpw > 2.375` (NO-GO vs `1.55 bpw`; real EXL3 `2.9 bpw` ceiling `1.22×` theoretical) |
+| `TCQ8` linear | End-to-end (`+FWHT-128`) vs real EXL3 & quality | Beats real EXL3 kernel AND `cos >= 0.99` / PPL drift `< 0.5%` (measured `0.33×–0.83×` slower e2e, `cos=0.947–0.953` → NO-GO as drop-in) |

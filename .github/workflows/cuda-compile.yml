@@ -22,18 +22,28 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Compile serve_layer_bench.cu with nvcc (sm_75 / sm_80 / sm_90 / PTX compute_90)
+      - name: Compile CUDA benchmarks with nvcc 13.0 (sm_80 / sm_90 / sm_121 / PTX compute_121)
         run: |
-          docker run --rm -v "$PWD:/w" -w /w nvidia/cuda:12.4.0-devel-ubuntu22.04 bash -c "
+          docker run --rm -v "$PWD:/w" -w /w nvidia/cuda:13.0.0-devel-ubuntu24.04 bash -c "
             set -e
             nvcc --version
             nvcc -O3 -std=c++17 \
-              -gencode arch=compute_75,code=sm_75 \
               -gencode arch=compute_80,code=sm_80 \
               -gencode arch=compute_90,code=sm_90 \
-              -gencode arch=compute_90,code=compute_90 \
+              -gencode arch=compute_121,code=sm_121 \
+              -gencode arch=compute_121,code=compute_121 \
               --ptxas-options=-v \
               -Xcompiler -Wall,-Wextra \
               cuda/serve_layer_bench.cu -o /tmp/serve_layer_bench
             ls -lh /tmp/serve_layer_bench
+            nvcc -O3 -std=c++17 \
+              -gencode arch=compute_80,code=sm_80 \
+              -gencode arch=compute_90,code=sm_90 \
+              -gencode arch=compute_121,code=sm_121 \
+              -gencode arch=compute_121,code=compute_121 \
+              --ptxas-options=-v \
+              -Xcompiler -Wall,-Wextra \
+              -Icuda \
+              cuda/exl3_decode_bench.cu -o /tmp/exl3_decode_bench
+            ls -lh /tmp/exl3_decode_bench
           "

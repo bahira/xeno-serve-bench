@@ -24,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <vector>
 
 #define CUDA_CHECK(call) do {                                                \
     cudaError_t _err = (call);                                               \
@@ -538,9 +540,32 @@ static float bench_ms(cudaEvent_t ev0, cudaEvent_t ev1, int reps) {
     return ms / (float)reps;
 }
 
+template <typename Fn>
+static float bench_loop(cudaEvent_t ev0, cudaEvent_t ev1, int reps, int per_rep_median, Fn &&fn) {
+    if (!per_rep_median) {
+        CUDA_CHECK(cudaEventRecord(ev0));
+        for (int k = 0; k < reps; ++k) fn();
+        CUDA_CHECK(cudaEventRecord(ev1));
+        CUDA_CHECK(cudaEventSynchronize(ev1));
+        return bench_ms(ev0, ev1, reps);
+    }
+    std::vector<float> ts((size_t)reps);
+    for (int k = 0; k < reps; ++k) {
+        CUDA_CHECK(cudaEventRecord(ev0));
+        fn();
+        CUDA_CHECK(cudaEventRecord(ev1));
+        CUDA_CHECK(cudaEventSynchronize(ev1));
+        CUDA_CHECK(cudaEventElapsedTime(&ts[(size_t)k], ev0, ev1));
+    }
+    std::sort(ts.begin(), ts.end());
+    return ts[(size_t)(reps / 2)];
+}
+
 int main(int argc, char **argv) {
     int json_mode = 0;
     int reps = 10;
+    int per_rep_median = 0;
+    int skip_attn = 0;
     int max_vram_mib = 256;
     int headroom_mib = 128;
     double baseline_bpw = 2.9;
@@ -551,6 +576,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--json")) json_mode = 1;
         else if (!strcmp(argv[i], "--reps") && i + 1 < argc) reps = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--per-rep-median")) per_rep_median = 1;
+        else if (!strcmp(argv[i], "--skip-attn")) skip_attn = 1;
         else if (!strcmp(argv[i], "--max-vram-mib") && i + 1 < argc) max_vram_mib = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--headroom-mib") && i + 1 < argc) headroom_mib = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--baseline-bpw") && i + 1 < argc) baseline_bpw = atof(argv[++i]);
@@ -566,7 +593,7 @@ int main(int argc, char **argv) {
             if (t <= 0 || (t % XSB_CHUNK_C) != 0) { fprintf(stderr, "ERROR: invalid --seq\n"); return 2; }
             seqs[n_seqs++] = t;
         } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
-            printf("usage: %s [--json] [--max-vram-mib N] [--headroom-mib N] [--baseline-bpw F] [--reps N] [--shape RxC] [--seq T] [--bf16-file path]\n", argv[0]);
+            printf("usage: %s [--json] [--max-vram-mib N] [--headroom-mib N] [--baseline-bpw F] [--reps N] [--per-rep-median] [--skip-attn] [--shape RxC] [--seq T] [--bf16-file path]\n", argv[0]);
             return 0;
         } else {
             fprintf(stderr, "ERROR: unknown arg %s\n", argv[i]); return 2;
@@ -705,28 +732,19 @@ int main(int argc, char **argv) {
         CUDA_CHECK(cudaDeviceSynchronize());
 
         /* Timed loops */
-        CUDA_CHECK(cudaEventRecord(ev0));
-        for (int k = 0; k < reps; ++k) k_bf16_gemv_ref<<<grid, threads>>>(y_d, w_d, x_d, R, C);
-        CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-        float ms_bf16 = bench_ms(ev0, ev1, reps);
-
-        CUDA_CHECK(cudaEventRecord(ev0));
-        for (int k = 0; k < reps; ++k) k_xbt1_gemv<<<grid, threads>>>(y_d, sm_d, nib_d, exc_d, lut_d, n_exc, x_d, R, C);
-        CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-        float ms_xbt1 = bench_ms(ev0, ev1, reps);
-
-        CUDA_CHECK(cudaEventRecord(ev0));
-        for (int k = 0; k < reps; ++k) k_tcq8_gemv<<<grid, threads>>>(y_d, sym_d, st_d, sc_d, g_tcq8_vals_d, g_tcq8_next_d, xh_d, R, C);
-        CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-        float ms_tcq8_pure = bench_ms(ev0, ev1, reps);
-
-        CUDA_CHECK(cudaEventRecord(ev0));
-        for (int k = 0; k < reps; ++k) {
+        float ms_bf16 = bench_loop(ev0, ev1, reps, per_rep_median, [&]() {
+            k_bf16_gemv_ref<<<grid, threads>>>(y_d, w_d, x_d, R, C);
+        });
+        float ms_xbt1 = bench_loop(ev0, ev1, reps, per_rep_median, [&]() {
+            k_xbt1_gemv<<<grid, threads>>>(y_d, sm_d, nib_d, exc_d, lut_d, n_exc, x_d, R, C);
+        });
+        float ms_tcq8_pure = bench_loop(ev0, ev1, reps, per_rep_median, [&]() {
+            k_tcq8_gemv<<<grid, threads>>>(y_d, sym_d, st_d, sc_d, g_tcq8_vals_d, g_tcq8_next_d, xh_d, R, C);
+        });
+        float ms_tcq8_e2e = bench_loop(ev0, ev1, reps, per_rep_median, [&]() {
             k_fwht128_vec<<<C / 128, 128>>>(xh_d, x_d, C);
             k_tcq8_gemv<<<grid, threads>>>(y_d, sym_d, st_d, sc_d, g_tcq8_vals_d, g_tcq8_next_d, xh_d, R, C);
-        }
-        CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-        float ms_tcq8_e2e = bench_ms(ev0, ev1, reps);
+        });
 
         double xbt_cos, xbt_rel, xbt_max, tcq_cos, tcq_rel, tcq_max;
         vec_metrics(y_bf16_h, y_xbt1_h, R, &xbt_cos, &xbt_rel, &xbt_max);
@@ -772,7 +790,7 @@ int main(int argc, char **argv) {
 
     /* ---- Part B: XPv4 Attention Shootout (FP16 K/V, D=128, C=16) ---- */
     int attn_idx = 0;
-    for (int ti = 0; ti < n_seqs; ++ti) {
+    for (int ti = 0; ti < (skip_attn ? 0 : n_seqs); ++ti) {
         int T = seqs[ti];
         int nch = T / XSB_CHUNK_C;
         size_t est_req = (size_t)T * XSB_ATTN_D * 4u + (size_t)nch * XSB_ATTN_D * 4u + 4096u;
@@ -850,15 +868,12 @@ int main(int argc, char **argv) {
             CUDA_CHECK(cudaDeviceSynchronize());
 
             int areps = (reps < 5) ? reps : 5;
-            CUDA_CHECK(cudaEventRecord(ev0));
-            for (int k = 0; k < areps; ++k) k_attn_full_fp16<<<1, XSB_ATTN_D>>>(out_d, q_d, K_d, V_d, T);
-            CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-            float ms_full = bench_ms(ev0, ev1, areps);
-
-            CUDA_CHECK(cudaEventRecord(ev0));
-            for (int k = 0; k < areps; ++k) k_attn_xpv4_fp16<<<1, XSB_ATTN_D>>>(out_d, pruned_d, q_d, K_d, V_d, lo_d, hi_d, T);
-            CUDA_CHECK(cudaEventRecord(ev1)); CUDA_CHECK(cudaEventSynchronize(ev1));
-            float ms_pr = bench_ms(ev0, ev1, areps);
+            float ms_full = bench_loop(ev0, ev1, areps, per_rep_median, [&]() {
+                k_attn_full_fp16<<<1, XSB_ATTN_D>>>(out_d, q_d, K_d, V_d, T);
+            });
+            float ms_pr = bench_loop(ev0, ev1, areps, per_rep_median, [&]() {
+                k_attn_xpv4_fp16<<<1, XSB_ATTN_D>>>(out_d, pruned_d, q_d, K_d, V_d, lo_d, hi_d, T);
+            });
 
             double a_cos, a_rel, a_max;
             vec_metrics(o_full_h, o_pr_h, XSB_ATTN_D, &a_cos, &a_rel, &a_max);
