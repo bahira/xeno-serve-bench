@@ -3,13 +3,13 @@
 **Author:** Romain Abdel-Aal (`bahira`)  
 **Date:** December 2026  
 **Repository:** `https://github.com/bahira/xeno-serve-bench` (`MIT`)  
-**Status:** Technical specification + measured CPU reference + live co-resident `GB10 sm_121` dry-run (`< 256 MiB` VRAM guard, `results/gb10_dryrun_sample.json`) for `TP=2` servers
+**Status:** Technical specification + measured CPU reference + live co-resident `GB10 sm_121` dry-run (`< 256 MiB` VRAM guard, `results/gb10_dryrun_sample.json`, `results/gb10_dryrun_reps10.json`) + real DeepSeek-V4.1 EXL3 layer-0 shootout (`results/gb10_real_layers_receipt.json`) for `TP=2` servers
 
 ---
 
 ## Abstract
 
-Integrating compressed GEMV kernels (`TCQ8`, `XBT1`) and exact branch-and-bound attention (`XPv4`) into a live streaming Tensor-Parallel (`TP=2`) inference backend requires separating headline BF16-relative speedups from real end-to-end gains against quantized serving baselines. This paper traces the complete clean-room provenance of `TCQ8` (`432.9 eff-GB/s`, `2.66×` vs BF16 on NVIDIA DGX Spark `GB10 sm_121`), applies a strict bandwidth-and-accuracy falsification model comparing `16.0 bpp` (BF16), `2.90 bpw` (Mode C `TP=2` EXL3), `2.375 bpp` (`TCQ8`), and `1.55 bpw` (One-Spark EXL3), and specifies a zero-dependency `< 256 MiB` VRAM-guarded single-layer micro-benchmark (`cuda/serve_layer_bench.cu` + dual AVX2/scalar `src/serve_bench_cpu.c`) plus the `TP=2` serving bridge ABI. On measured CPU reference runs (`results/cpu_avx2_sample.json`), `TCQ8` reaches `1.69×–1.87×` pure (`1.67×–1.70×` e2e incl. `FWHT-128`) vs BF16 with `cos = 0.9463–0.9500` (`rel_l2 = 0.312–0.323`), while `XPv4` attention (`D=128, C=16`) achieves `15.93×–31.56×` speedup on peaked attention (`99.61%–99.98%` chunks pruned, `max_err = 0.00e+00`) and honest `0.67×–1.02×` fallback on uniform adversarial KV (`0.00%` pruned, `max_err ≤ 3.91e-08`). A live co-resident `GB10 sm_121` dry-run (`results/gb10_dryrun_sample.json`, `< 256 MiB` guard, synthetic Gaussian weights, 96% GPU occupancy) confirms the shape split: `TCQ8` reaches `423.7–460.1 eff-GB/s` (`1.71×–2.00×` pure / `1.65×–1.97×` e2e vs BF16) at `4096²–8192²` and drops to `0.88×` at `1024²`, `XBT1` reaches `1.45×–1.88×` at `≥4096²`, and `XPv4` attention yields `9.81×–13.40×` on peaked KV (`T = 32K–262K`, `max_err = 0.00e+00`) with `0.33×–0.44×` overhead on uniform KV.
+Integrating compressed GEMV kernels (`TCQ8`, `XBT1`) and exact branch-and-bound attention (`XPv4`) into a live streaming Tensor-Parallel (`TP=2`) inference backend requires separating headline BF16-relative speedups from real end-to-end gains against quantized serving baselines. This paper traces the complete clean-room provenance of `TCQ8` (`432.9 eff-GB/s`, `2.66×` vs BF16 on NVIDIA DGX Spark `GB10 sm_121`), applies a strict bandwidth-and-accuracy falsification model comparing `16.0 bpp` (BF16), `2.90 bpw` (Mode C `TP=2` EXL3), `2.375 bpp` (`TCQ8`), and `1.55 bpw` (One-Spark EXL3), and specifies a zero-dependency `< 256 MiB` VRAM-guarded single-layer micro-benchmark (`cuda/serve_layer_bench.cu` + dual AVX2/scalar `src/serve_bench_cpu.c`) plus the `TP=2` serving bridge ABI. On measured CPU reference runs (`results/cpu_avx2_sample.json`), `TCQ8` reaches `1.69×–1.87×` pure (`1.67×–1.70×` e2e incl. `FWHT-128`) vs BF16 with `cos = 0.9463–0.9500` (`rel_l2 = 0.312–0.323`), while `XPv4` attention (`D=128, C=16`) achieves `15.93×–31.56×` speedup on peaked attention (`99.61%–99.98%` chunks pruned, `max_err = 0.00e+00`) and honest `0.67×–1.02×` fallback on uniform adversarial KV (`0.00%` pruned, `max_err ≤ 3.91e-08`). A live co-resident `GB10 sm_121` dry-run (`results/gb10_dryrun_sample.json`, `< 256 MiB` guard, synthetic Gaussian weights, 96% GPU occupancy) confirms the shape split: `TCQ8` reaches `423.7–460.1 eff-GB/s` (`1.71×–2.00×` pure / `1.65×–1.97×` e2e vs BF16) at `4096²–8192²` and drops to `0.88×` (reps=3; `0.68×` at reps=10 in `results/gb10_dryrun_reps10.json`) at `1024²`, `XBT1` reaches `1.45×–1.88×` at `≥4096²`, and `XPv4` attention yields `9.81×–13.40×` on peaked KV (`T = 32K–262K`, `max_err = 0.00e+00`) with `0.33×–0.44×` overhead on uniform KV. A real `DeepSeek-V4.1-Flash` layer-0 EXL3 decode-row shootout (`results/gb10_real_layers_receipt.json`, 9 layers, batched `reps=100` × 3 trials, oracle-verified dequantizer) shows real EXL3 running at `321–1049 eff-GB/s` (`ref_cos = 0.999999`), while `TCQ8` is `0.33×–0.83×` of EXL3 e2e on all 9 layers (`cos = 0.947–0.953`) and therefore **NO-GO** against real EXL3.
 
 ---
 
@@ -127,7 +127,25 @@ Measured on `NVIDIA GB10` (`sm_121`, CUDA `13.0.88`, `free_mib = 4740.9 / 124608
 | `131072` | `13.40×` | `99.99%` | `0.38×` | `0.00e+00` |
 | `262144` | `9.81×` | `99.99%` | `0.33×` | `0.00e+00` |
 
-### 4.4 Archived DGX Spark `GB10 sm_121` Baseline (from `xeno-osfs` `b38b0cc`)
+### 4.4 Real DeepSeek-V4.1 Layer-0 EXL3 Shootout (`results/gb10_real_layers_receipt.json`)
+
+Real `DeepSeek-V4.1-Flash-EXL3` layer-0 weights (`~2.9 bpw`, `mul1` codebook, `suh`/`svh` + Hadamard-128; decoded with `scripts/exl3_dequant.py`, validated bit-exact against `exl3_oracle.bin`), `GB10 sm_121`, co-resident at `96%` GPU occupancy, `< 256 MiB` guard + `128 MiB` headroom, batched `reps=100` × 3 trials (median):
+
+| Layer (`K, N`, bits) | `EXL3` lin / e2e | `EXL3` eff-GB/s | `BF16` | `XBT1` | `TCQ8` pure / e2e | `EXL3`/`TCQ8` | `EXL3 ref cos` | `TCQ8 cos` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `layers.0.attn.wq_a` (`5120, 1280`, 6b) | `16.3 / 20.4 µs` | `642.0` | `16.7 µs` | `22.9 µs` | `34.8 / 38.9 µs` | `0.52×` | `0.999999` | `0.9473` |
+| `layers.0.attn.wkv` (`5120, 512`, 6b) | `12.3 / 16.3 µs` | `321.0` | `10.5 µs` | `19.1 µs` | `18.5 / 22.5 µs` | `0.72×` | `0.999999` | `0.9513` |
+| `layers.0.attn.wq_b` (`1280, 32768`, 5b) | `86.7 / 90.8 µs` | `923.4` | `358.0 µs` | `307.7 µs` | `192.1 / 194.5 µs` | `0.47×` | `0.999999` | `0.9469` |
+| `layers.0.attn.wo_a.slice.0` (`4096, 1024`, 5b) | `13.5 / 17.9 µs` | `469.5` | `12.5 µs` | `18.6 µs` | `24.6 / 28.7 µs` | `0.62×` | `0.999999` | `0.9488` |
+| `layers.0.attn.wo_b` (`8192, 5120`, 5b) | `180.1 / 186.6 µs` | `449.5` | `776.8 µs` | `595.0 µs` | `384.9 / 361.5 µs` | `0.52×` | `0.999999` | `0.9512` |
+| `layers.0.ffn.experts.0.w1` (`5120, 2304`, 3b) | `18.4 / 46.0 µs` | `513.2` | `49.0 µs` | `63.5 µs` | `134.9 / 137.8 µs` | `0.33×` | `0.999999` | `0.9486` |
+| `layers.0.ffn.experts.0.w2` (`2304, 5120`, 3b) | `47.4 / 50.9 µs` | `463.1` | `42.4 µs` | `41.4 µs` | `60.3 / 61.5 µs` | `0.83×` | `0.999999` | `0.9491` |
+| `layers.0.ffn.shared_experts.w1` (`5120, 2304`, 5b) | `18.4 / 22.5 µs` | `1048.9` | `39.8 µs` | `39.2 µs` | `63.6 / 68.0 µs` | `0.33×` | `0.999999` | `0.9528` |
+| `layers.0.ffn.shared_experts.w2` (`2304, 5120`, 5b) | `23.3 / 27.3 µs` | `864.5` | `40.5 µs` | `41.7 µs` | `57.4 / 61.4 µs` | `0.44×` | `0.999999` | `0.9517` |
+
+`EXL3` uses the standalone decode-row kernel (`cuda/exl3_decode_bench.cu`, vendored TensorFold `exl3_decode.cuh` / Apache-2.0 + ExLlamaV3 MIT math) with `mma.m16n8k16`, `mul1` codebook, and Hadamard-128 rotations. `EXL3/TCQ8` is the e2e latency ratio (`EXL3 e2e / TCQ8 e2e`): values below `1.0` mean `TCQ8` is slower. `TCQ8` beats naive BF16 GEMV on large layers (`1.84×` on `wq_b`, `2.15×` on `wo_b`), but is `1.2×–3.0×` slower than real EXL3 and has `cos < 0.99` → **NO-GO** as a drop-in EXL3 replacement.
+
+### 4.5 Archived DGX Spark `GB10 sm_121` Baseline (from `xeno-osfs` `b38b0cc`)
 
 These figures are cited verbatim from the archived `bahira/xeno-osfs/README.md` (`b38b0cc`) and `bahira/xeno/recipes/dgx-spark/RESULTS_DGX_SPARK_GB10.md` (`988ccb2`) runs (different kernel variant; not re-measured by this harness):
 - `1024²`: `BF16 340.1 GB/s` | `XBT1 208.2 eff-GB/s` (`0.61×`, `err 5.96e-08`) | `TCQ8 204.4 eff-GB/s` (`0.60×`, `cos 0.9501`)
@@ -142,13 +160,13 @@ See [`docs/BRIDGE_SPEC_TP2.md`](docs/BRIDGE_SPEC_TP2.md) for the full ABI specif
 
 1. **`XPv4` KV-page pruning (`GO` candidate):** Zero weight-quality risk, exact tail bound (`exp(-18)`), highest payoff on long-context (`512K–1M`) streaming decode where KV bandwidth dominates.
 2. **`XBT1` (`1.29×` bit-exact):** Drop-in replacement *only* for unquantized BF16 matrices (`lm_head`, MoE routers, embeddings) where `max_err < 1e-5` and shape `≥ 4096²`.
-3. **`TCQ8` (`2.375 bpp`):** `CONDITIONAL` — **do not integrate** against `1.55 bpw` One-Spark; against `2.90 bpw` Mode C `TP=2`, gate strictly on (a) matrix `≥ 4096²`, (b) `ms_e2e` beating the actual EXL3 kernel, and (c) Hessian/GPTQ-calibrated perplexity parity.
+3. **`TCQ8` (`2.375 bpp`):** `CONDITIONAL` vs naive BF16 GEMV only (`≥ 4096²`); **NO-GO** vs real EXL3 `2.90 bpw` (`0.33×–0.83×` e2e on 9 real layers) and vs `1.55 bpw` One-Spark (byte regression). Only revisit with Hessian/GPTQ calibration (`cos ≥ 0.99`) and a measured e2e win over EXL3.
 
 ---
 
 ## 6. Honest Limits
 
-- **Live `:8888` end-to-end throughput still unverified:** `results/gb10_dryrun_sample.json` measures isolated single-layer micro-benchmarks co-resident at `96%` GPU occupancy with synthetic Gaussian weights; it does not measure EXL3 baseline kernels or full-model token/s on `:8888`.
+- **Live `:8888` end-to-end throughput still unverified:** `results/gb10_dryrun_sample.json` measures isolated single-layer micro-benchmarks co-resident at `96%` GPU occupancy with synthetic Gaussian weights; `results/gb10_real_layers_receipt.json` adds real `DeepSeek-V4.1` layer-0 EXL3 vs BF16/XBT1/TCQ8 micro-benchmarks, but full-model token/s and `TP=2` NCCL/SSE end-to-end throughput remain unmeasured.
 - **Single-head, batch-1 attention micro-bench:** `k_attn_xpv4_fp16` uses 1 block of 128 threads (`B=1, H=1, FP16`). Production GQA FlashDecoding overlaps multiple heads/splits across SMs; treat the micro-bench as a pruning-ratio and bound-overhead gate before writing a multi-head kernel.
 - **Synthetic vs real weights:** Default shapes use Gaussian weights (`σ=0.02`); pass `--bf16-file <layer.bin> --shape R,C` on DGX Spark to test real `DeepSeek-V4.1` / `Qwen4-35B` weight distributions and exception rates.
 - **Single-threaded CPU reference:** `src/serve_bench_cpu.c` is intentionally single-threaded C99 to isolate per-core algorithm ratios and dual AVX2/scalar parity.

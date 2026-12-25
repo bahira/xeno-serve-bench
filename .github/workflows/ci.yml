@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pytest
-        run: python3 -m pip install --quiet pytest
+      - name: Install pytest and numpy
+        run: python3 -m pip install --quiet pytest numpy
       - name: Build and run AVX2 + scalar C99 micro-benchmark
         run: |
           set -e
@@ -30,6 +30,9 @@ jobs:
           /tmp/serve_bench_cpu_scalar --json --reps 2 > /tmp/scalar.json
           python3 scripts/go_nogo_eval.py /tmp/avx2.json --baseline-bpw 2.9
           python3 scripts/go_nogo_eval.py /tmp/avx2.json --baseline-bpw 1.55
+      - name: Compile C99 TP=2 bridge reference
+        run: |
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -Iinclude -c src/serve_bridge_manifest.c -o /tmp/serve_bridge_manifest.o
       - name: Run pytest suite
         run: python3 -m pytest -v tests/test_serve_bench.py
       - name: Check shell script syntax

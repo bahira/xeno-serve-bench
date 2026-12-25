@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>xeno-serve-bench — TCQ8, XBT1 &amp; XPv4 Serving Falsification (GB10 TP=2)</title>
-<meta name="description" content="VRAM-guarded (<256 MiB) single-layer GEMV (BF16/XBT1/TCQ8) and XPv4 attention micro-benchmark, provenance paper, and TP=2 serving bridge spec for DGX Spark GB10.">
+<meta name="description" content="VRAM-guarded (<256 MiB) single-layer GEMV (BF16/XBT1/TCQ8 + real EXL3 decode-row baseline) and XPv4 attention micro-benchmark, provenance paper, and TP=2 serving bridge spec for DGX Spark GB10.">
 <style>
 :root{--bg:#f5f2eb;--surface:#fbf9f5;--ink:#121518;--ink-soft:#3d434a;--ink-muted:#5c636b;--rule:#d9d3c6;--rule-strong:#b6ae9e;--accent:#0d5c54;--rust:#9a3d1e;--serif:Georgia,"Iowan Old Style","Times New Roman",serif;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,"Cascadia Code",Consolas,monospace}
 *{box-sizing:border-box}
@@ -54,6 +54,7 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
     <nav aria-label="Primary">
       <a href="#provenance">TCQ8 Lineage</a>
       <a href="#ceiling">BW Ceiling</a>
+      <a href="#real-exl3">EXL3 Results</a>
       <a href="#cpu">CPU Results</a>
       <a href="#dryrun">Dry-Run</a>
       <a href="https://github.com/bahira/xeno-serve-bench">GitHub</a>
@@ -63,7 +64,7 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
   <main>
     <span class="kicker">MIT License &middot; DGX Spark GB10 sm_121 &middot; Co-Resident Safe (&lt;256 MiB VRAM)</span>
     <h1>Falsify the layer <em>before</em> touching <code>:8888</code>.</h1>
-    <p class="lede">Single-layer GEMV (<code>BF16</code>, bit-exact <code>XBT1</code>, lossy <code>TCQ8</code> 2.375 bpp incl. <code>FWHT-128</code>) and exact <code>XPv4</code> chunk-AABB attention micro-benchmarks, plus clean-room <code>TCQ8</code> provenance and the <code>TP=2</code> serving bridge specification.</p>
+    <p class="lede">Single-layer GEMV (<code>BF16</code>, bit-exact <code>XBT1</code>, lossy <code>TCQ8</code> 2.375 bpp incl. <code>FWHT-128</code>, and real <code>EXL3</code> decode-row baseline) plus exact <code>XPv4</code> chunk-AABB attention micro-benchmarks, clean-room <code>TCQ8</code> provenance, and the implemented C99 <code>TP=2</code> bridge reference.</p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/bahira/xeno-serve-bench/blob/main/PAPER.md">Read PAPER.md</a>
       <a class="btn" href="https://github.com/bahira/xeno-serve-bench/blob/main/docs/BRIDGE_SPEC_TP2.md">TP=2 Bridge Spec</a>
@@ -105,8 +106,27 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
       </table>
     </section>
 
+    <section id="real-exl3">
+      <h2>03 / Real EXL3 Layer-0 Shootout (DGX Spark GB10)</h2>
+      <table>
+        <thead><tr><th>Layer (K, N, bits)</th><th>EXL3 lin / e2e</th><th>BF16</th><th>TCQ8 e2e</th><th>EXL3 / TCQ8</th><th>EXL3 ref cos</th><th>TCQ8 cos</th></tr></thead>
+        <tbody>
+          <tr><td><code>wq_a</code> (5120, 1280, 6b)</td><td class="num">16.3 / 20.4 &micro;s (642 GB/s)</td><td class="num">16.7 &micro;s</td><td class="num">38.9 &micro;s</td><td class="num">0.52&times;</td><td class="num">0.999999</td><td class="num">0.9473</td></tr>
+          <tr><td><code>wkv</code> (5120, 512, 6b)</td><td class="num">12.3 / 16.3 &micro;s (321 GB/s)</td><td class="num">10.5 &micro;s</td><td class="num">22.5 &micro;s</td><td class="num">0.72&times;</td><td class="num">0.999999</td><td class="num">0.9513</td></tr>
+          <tr><td><code>wq_b</code> (1280, 32768, 5b)</td><td class="num">86.7 / 90.8 &micro;s (923 GB/s)</td><td class="num">358.0 &micro;s</td><td class="num">194.5 &micro;s</td><td class="num">0.47&times;</td><td class="num">0.999999</td><td class="num">0.9469</td></tr>
+          <tr><td><code>wo_a.0</code> (4096, 1024, 5b)</td><td class="num">13.5 / 17.9 &micro;s (469 GB/s)</td><td class="num">12.5 &micro;s</td><td class="num">28.7 &micro;s</td><td class="num">0.62&times;</td><td class="num">0.999999</td><td class="num">0.9488</td></tr>
+          <tr><td><code>wo_b</code> (8192, 5120, 5b)</td><td class="num">180.1 / 186.6 &micro;s (449 GB/s)</td><td class="num">776.8 &micro;s</td><td class="num">361.5 &micro;s</td><td class="num">0.52&times;</td><td class="num">0.999999</td><td class="num">0.9512</td></tr>
+          <tr><td><code>expert0.w1</code> (5120, 2304, 3b)</td><td class="num">18.4 / 46.0 &micro;s (513 GB/s)</td><td class="num">49.0 &micro;s</td><td class="num">137.8 &micro;s</td><td class="num">0.33&times;</td><td class="num">0.999999</td><td class="num">0.9486</td></tr>
+          <tr><td><code>expert0.w2</code> (2304, 5120, 3b)</td><td class="num">47.4 / 50.9 &micro;s (463 GB/s)</td><td class="num">42.4 &micro;s</td><td class="num">61.5 &micro;s</td><td class="num">0.83&times;</td><td class="num">0.999999</td><td class="num">0.9491</td></tr>
+          <tr><td><code>shared.w1</code> (5120, 2304, 5b)</td><td class="num">18.4 / 22.5 &micro;s (1049 GB/s)</td><td class="num">39.8 &micro;s</td><td class="num">68.0 &micro;s</td><td class="num">0.33&times;</td><td class="num">0.999999</td><td class="num">0.9528</td></tr>
+          <tr><td><code>shared.w2</code> (2304, 5120, 5b)</td><td class="num">23.3 / 27.3 &micro;s (864 GB/s)</td><td class="num">40.5 &micro;s</td><td class="num">61.4 &micro;s</td><td class="num">0.44&times;</td><td class="num">0.999999</td><td class="num">0.9517</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:14px;font-size:13px;color:var(--ink-muted)">Source: <code>results/gb10_real_layers_receipt.json</code> &mdash; real DeepSeek-V4.1 layer-0 EXL3 weights, oracle-verified dequantizer, GB10 <code>sm_121</code>, batched <code>reps=100</code> &times; 3 trials, <code>&lt;256 MiB</code> guard, co-resident at 96% GPU occupancy. <code>EXL3/TCQ8 &lt; 1.0</code> means TCQ8 is slower; TCQ8 is <span class="tag-no">NO-GO</span> vs real EXL3.</p>
+    </section>
+
     <section id="cpu">
-      <h2>03 / Measured Local CPU Reference (<code>AVX2-FMA</code>)</h2>
+      <h2>04 / Measured Local CPU Reference (<code>AVX2-FMA</code>)</h2>
       <table>
         <thead><tr><th>Benchmark</th><th>Baseline</th><th>XBT1 / XPv4</th><th>TCQ8 (pure / e2e)</th><th>Accuracy / Control</th></tr></thead>
         <tbody>
@@ -120,7 +140,7 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
     </section>
 
     <section id="dryrun">
-      <h2>04 / Live Co-Resident Dry-Run (DGX Spark GB10)</h2>
+      <h2>05 / Live Co-Resident Dry-Run (DGX Spark GB10)</h2>
       <table>
         <thead><tr><th>Benchmark</th><th>Baseline</th><th>XBT1 / XPv4</th><th>TCQ8 (pure / e2e)</th><th>Accuracy</th></tr></thead>
         <tbody>
@@ -134,7 +154,7 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
           <tr><td>XPv4 <code>T=262144</code> uniform</td><td class="num">210.7753 ms</td><td class="num">637.9353 ms (0.33&times;)</td><td class="num">&mdash;</td><td class="num">0.00% pruned &middot; err=0.00e+00</td></tr>
         </tbody>
       </table>
-      <p style="margin-top:14px;font-size:13px;color:var(--ink-muted)">Source: <code>results/gb10_dryrun_sample.json</code> &mdash; NVIDIA GB10 <code>sm_121</code>, CUDA 13.0.88, <code>free_mib=4740.9/124608.0</code>, guard <code>&lt;256 MiB</code> (+128 MiB headroom), synthetic Gaussian weights, co-resident at 96% GPU utilization.</p>
+      <p style="margin-top:14px;font-size:13px;color:var(--ink-muted)">Source: <code>results/gb10_dryrun_sample.json</code> (reps=3) and <code>results/gb10_dryrun_reps10.json</code> (reps=10) &mdash; NVIDIA GB10 <code>sm_121</code>, CUDA 13.0.88, guard <code>&lt;256 MiB</code> (+128 MiB headroom), synthetic Gaussian weights, co-resident at 96% GPU utilization.</p>
       <pre>git clone https://github.com/bahira/xeno-serve-bench &amp;&amp; cd xeno-serve-bench
 MAX_VRAM_MIB=256 HEADROOM_MIB=128 BASELINE_BPW=2.9 bash scripts/run_gb10_dryrun.sh</pre>
     </section>
@@ -142,7 +162,7 @@ MAX_VRAM_MIB=256 HEADROOM_MIB=128 BASELINE_BPW=2.9 bash scripts/run_gb10_dryrun.
 
   <footer>
     <span>&copy; 2026 Romain Abdel-Aal (bahira) &middot; MIT License &middot; Zero external CDN</span>
-    <span><a href="https://github.com/bahira/xeno">bahira/xeno</a> &middot; <a href="https://github.com/bahira/xeno-osfs">bahira/xeno-osfs</a> &middot; <a href="https://huggingface.co/Levier-IA">HF Levier-IA</a></span>
+    <span><a href="https://github.com/bahira/xeno">bahira/xeno</a> &middot; <a href="https://github.com/bahira/xeno-osfs">bahira/xeno-osfs</a> &middot; <a href="https://huggingface.co/Levier-IA">HF Levier-IA</a> &middot; EXL3 kernel math: TensorFold (Apache-2.0) / ExLlamaV3 (MIT)</span>
   </footer>
 </div>
 </body>

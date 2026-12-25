@@ -99,7 +99,47 @@ def eval_receipt(data: dict, baseline_bpw: float | None = None) -> dict:
             "verdict": v,
         })
 
-    return {
+    real_layer_verdicts = []
+    for layer in data.get("layers", []):
+        if layer.get("exl3", {}).get("median") is None or layer.get("gemv", {}).get("median") is None:
+            continue
+        shape = layer.get("gemv_shape") or f"{layer.get('exl3_k')}x{layer.get('exl3_n')}"
+        exl3_med = layer["exl3"]["median"]
+        gemv_med = layer["gemv"]["median"]
+        exl3_e2e_ms = float(exl3_med["ms_e2e"])
+        tcq8_e2e_ms = float(gemv_med["tcq8_ms_e2e"])
+        tcq8_cos = float(gemv_med["tcq8_cos"])
+        exl3_bpp = float(layer["exl3"]["bpp"])
+        ratio_exl3_over_tcq8 = exl3_e2e_ms / tcq8_e2e_ms if tcq8_e2e_ms > 0 else 0.0
+        bw_ceil = exl3_bpp / tcq8_bpp
+        if tcq8_cos < 0.99:
+            verdict = (
+                f"NO-GO vs real EXL3 ({ratio_exl3_over_tcq8:.2f}x slower e2e, "
+                f"ceil {bw_ceil:.2f}x; cos={tcq8_cos:.4f} < 0.99)"
+            )
+        elif ratio_exl3_over_tcq8 < 1.0:
+            verdict = (
+                f"NO-GO vs real EXL3 ({ratio_exl3_over_tcq8:.2f}x slower e2e, "
+                f"ceil {bw_ceil:.2f}x; cos={tcq8_cos:.4f})"
+            )
+        else:
+            verdict = (
+                f"CONDITIONAL (faster than real EXL3 {ratio_exl3_over_tcq8:.2f}x, "
+                f"ceil {bw_ceil:.2f}x; cos={tcq8_cos:.4f})"
+            )
+        real_layer_verdicts.append({
+            "group": layer.get("group"),
+            "shape": shape,
+            "exl3_bits": layer.get("exl3_bits"),
+            "exl3_ms_e2e": round(exl3_e2e_ms, 4),
+            "tcq8_ms_e2e": round(tcq8_e2e_ms, 4),
+            "exl3_over_tcq8": round(ratio_exl3_over_tcq8, 3),
+            "tcq8_bw_ceiling": round(bw_ceil, 3),
+            "tcq8_cos": round(tcq8_cos, 6),
+            "verdict": verdict,
+        })
+
+    result = {
         "backend": data.get("backend"),
         "baseline_bpw": bpw,
         "tcq8_bw_ceiling": {
@@ -111,6 +151,9 @@ def eval_receipt(data: dict, baseline_bpw: float | None = None) -> dict:
         "gemv_verdicts": gemv_verdicts,
         "attention_verdicts": attn_verdicts,
     }
+    if real_layer_verdicts:
+        result["real_layer_verdicts"] = real_layer_verdicts
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -138,6 +181,13 @@ def main(argv: list[str] | None = None) -> int:
         print("-- XPv4 Attention --")
         for v in report["attention_verdicts"]:
             print(f"  T={v['T']:<7} | {v['verdict']}")
+        if report.get("real_layer_verdicts"):
+            print("-- Real EXL3 vs TCQ8 --")
+            for v in report["real_layer_verdicts"]:
+                print(
+                    f"  {v['group']:<32} {v['shape']:<10} | "
+                    f"EXL3 {v['exl3_ms_e2e']:.4f} ms | TCQ8 {v['tcq8_ms_e2e']:.4f} ms | {v['verdict']}"
+                )
     return 0
 
 
