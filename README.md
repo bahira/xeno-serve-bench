@@ -66,6 +66,22 @@ python3 scripts/go_nogo_eval.py results/cpu_avx2.json --baseline-bpw 2.9
 | `XPv4` Attn | `T=65536` peaked | `7.3173 ms` | — | `0.3224 ms` (**`22.69×`**) | `99.98%` pruned, `max_err=0.00e+00` |
 | `XPv4` Attn | `T=65536` uniform | `7.3880 ms` | — | `8.0890 ms` (`0.91×`) | `0.00%` pruned, `max_err=3.91e-08` (negative control) |
 
+### Live Co-Resident DGX Spark `GB10 sm_121` Dry-Run ([`results/gb10_dryrun_sample.json`](results/gb10_dryrun_sample.json))
+
+Measured on `NVIDIA GB10` (`sm_121`, CUDA `13.0.88`, `free_mib=4740.9/124608.0`, `max_vram_mib=256`, `headroom_mib=128`, `reps=3`, synthetic Gaussian weights, co-resident at `96%` GPU utilization):
+
+| Test | Shape / `T` | `BF16` (`16.0 bpp`) | `XBT1` (`12.01 bpp`) | `TCQ8` (`2.375 bpp`) | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| GEMV | `1024×1024` | `0.0096 ms` (`219.2 GB/s`) | `0.0097 ms` (`0.99×`, `err=3.87e-07`) | `0.0108 ms` / `0.0142 ms` (`0.88×` / `0.67×`) | `cos=0.9463` |
+| GEMV | `4096×4096` | `0.1352 ms` (`248.1 GB/s`) | `0.0721 ms` (`1.88×`, `err=1.31e-06`) | `0.0792 ms` / `0.0819 ms` (`1.71×` / `1.65×`) | `cos=0.9500` |
+| GEMV | `4096×11008` | `0.3985 ms` (`226.3 GB/s`) | `0.2555 ms` (`1.56×`, `err=3.34e-06`) | `0.2057 ms` / `0.2069 ms` (`1.94×` / `1.93×`) | `cos=0.9502` |
+| GEMV | `8192×8192` | `0.5820 ms` (`230.6 GB/s`) | `0.4026 ms` (`1.45×`, `err=2.86e-06`) | `0.2917 ms` / `0.2948 ms` (`2.00×` / `1.97×`) | `cos=0.9502` |
+| `XPv4` Attn | `T=4096` peaked | `1.2402 ms` | — | `0.1072 ms` (**`11.57×`**) | `99.61%` pruned, `max_err=0.00e+00` |
+| `XPv4` Attn | `T=32768` peaked | `8.6998 ms` | — | `0.7860 ms` (**`11.07×`**) | `99.95%` pruned, `max_err=0.00e+00` |
+| `XPv4` Attn | `T=131072` peaked | `52.8079 ms` | — | `3.9404 ms` (**`13.40×`**) | `99.99%` pruned, `max_err=0.00e+00` |
+| `XPv4` Attn | `T=262144` peaked | `210.2911 ms` | — | `21.4339 ms` (**`9.81×`**) | `99.99%` pruned, `max_err=0.00e+00` |
+| `XPv4` Attn | `T=262144` uniform | `210.7753 ms` | — | `637.9353 ms` (`0.33×`) | `0.00%` pruned, `max_err=0.00e+00` (control) |
+
 ### Archived DGX Spark `GB10 sm_121` Baseline (source: [`xeno-osfs` `b38b0cc`](https://github.com/bahira/xeno-osfs))
 
 - `1024²`: BF16 `340.1 GB/s` | XBT1 `208.2 eff-GB/s` (`0.61×`, `err 5.96e-08`) | TCQ8 `204.4 eff-GB/s` (`0.60×`, `cos 0.9501`)

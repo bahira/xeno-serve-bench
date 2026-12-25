@@ -120,7 +120,21 @@ footer{border-top:1px solid var(--ink);padding:22px 0 40px;font:11.5px/1.5 var(-
     </section>
 
     <section id="dryrun">
-      <h2>04 / Safe Dry-Run on <code>sparks-1</code> (DGX Spark GB10)</h2>
+      <h2>04 / Live Co-Resident Dry-Run (DGX Spark GB10)</h2>
+      <table>
+        <thead><tr><th>Benchmark</th><th>Baseline</th><th>XBT1 / XPv4</th><th>TCQ8 (pure / e2e)</th><th>Accuracy</th></tr></thead>
+        <tbody>
+          <tr><td>GEMV <code>1024&times;1024</code></td><td class="num">0.0096 ms (219.2 GB/s)</td><td class="num">0.0097 ms (0.99&times;)</td><td class="num">0.0108 / 0.0142 ms (0.88&times; / 0.67&times;)</td><td class="num">cos=0.9463 &middot; err=3.87e-07</td></tr>
+          <tr><td>GEMV <code>4096&times;4096</code></td><td class="num">0.1352 ms (248.1 GB/s)</td><td class="num">0.0721 ms (1.88&times;)</td><td class="num">0.0792 / 0.0819 ms (1.71&times; / 1.65&times;)</td><td class="num">cos=0.9500 &middot; err=1.31e-06</td></tr>
+          <tr><td>GEMV <code>4096&times;11008</code></td><td class="num">0.3985 ms (226.3 GB/s)</td><td class="num">0.2555 ms (1.56&times;)</td><td class="num">0.2057 / 0.2069 ms (1.94&times; /1.93&times;)</td><td class="num">cos=0.9502 &middot; err=3.34e-06</td></tr>
+          <tr><td>GEMV <code>8192&times;8192</code></td><td class="num">0.5820 ms (230.6 GB/s)</td><td class="num">0.4026 ms (1.45&times;)</td><td class="num">0.2917 / 0.2948 ms (2.00&times; / 1.97&times;)</td><td class="num">cos=0.9502 &middot; err=2.86e-06</td></tr>
+          <tr><td>XPv4 <code>T=32768</code> peaked</td><td class="num">8.6998 ms</td><td class="num">0.7860 ms (11.07&times;)</td><td class="num">&mdash;</td><td class="num">99.95% pruned &middot; err=0.00e+00</td></tr>
+          <tr><td>XPv4 <code>T=131072</code> peaked</td><td class="num">52.8079 ms</td><td class="num">3.9404 ms (13.40&times;)</td><td class="num">&mdash;</td><td class="num">99.99% pruned &middot; err=0.00e+00</td></tr>
+          <tr><td>XPv4 <code>T=262144</code> peaked</td><td class="num">210.2911 ms</td><td class="num">21.4339 ms (9.81&times;)</td><td class="num">&mdash;</td><td class="num">99.99% pruned &middot; err=0.00e+00</td></tr>
+          <tr><td>XPv4 <code>T=262144</code> uniform</td><td class="num">210.7753 ms</td><td class="num">637.9353 ms (0.33&times;)</td><td class="num">&mdash;</td><td class="num">0.00% pruned &middot; err=0.00e+00</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:14px;font-size:13px;color:var(--ink-muted)">Source: <code>results/gb10_dryrun_sample.json</code> &mdash; NVIDIA GB10 <code>sm_121</code>, CUDA 13.0.88, <code>free_mib=4740.9/124608.0</code>, guard <code>&lt;256 MiB</code> (+128 MiB headroom), synthetic Gaussian weights, co-resident at 96% GPU utilization.</p>
       <pre>git clone https://github.com/bahira/xeno-serve-bench &amp;&amp; cd xeno-serve-bench
 MAX_VRAM_MIB=256 HEADROOM_MIB=128 BASELINE_BPW=2.9 bash scripts/run_gb10_dryrun.sh</pre>
     </section>

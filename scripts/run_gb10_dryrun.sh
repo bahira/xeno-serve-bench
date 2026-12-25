@@ -23,13 +23,29 @@ else
 fi
 
 BIN="/tmp/serve_layer_bench"
-if nvcc -O3 -std=c++17 -arch=native -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
-    echo "Compiled with -arch=native"
-elif [ -n "$CC" ] && nvcc -O3 -std=c++17 -arch="sm_${CC}" -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
+NVCC="${NVCC:-}"
+if [ -z "$NVCC" ]; then
+    if command -v nvcc >/dev/null 2>&1; then
+        NVCC="$(command -v nvcc)"
+    else
+        for cand in /usr/local/cuda/bin/nvcc /usr/local/cuda-*/bin/nvcc; do
+            if [ -x "$cand" ]; then NVCC="$cand"; break; fi
+        done
+    fi
+fi
+if [ -z "$NVCC" ]; then
+    echo "ERROR: nvcc not found in PATH or /usr/local/cuda*/bin (set NVCC=/path/to/nvcc)" >&2
+    exit 1
+fi
+echo "Using NVCC: $NVCC"
+
+if [ -n "$CC" ] && "$NVCC" -O3 -std=c++17 -arch="sm_${CC}" -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
     echo "Compiled with -arch=sm_${CC}"
+elif "$NVCC" -O3 -std=c++17 -arch=native -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
+    echo "Compiled with -arch=native"
 else
     echo "Fallback: PTX compute_90 forward-compatible build"
-    nvcc -O3 -std=c++17 -gencode arch=compute_90,code=compute_90 -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN"
+    "$NVCC" -O3 -std=c++17 -gencode arch=compute_90,code=compute_90 -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN"
 fi
 
 "$BIN" --json \

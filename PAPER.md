@@ -3,13 +3,13 @@
 **Author:** Romain Abdel-Aal (`bahira`)  
 **Date:** December 2026  
 **Repository:** `https://github.com/bahira/xeno-serve-bench` (`MIT`)  
-**Status:** Technical specification + measured CPU reference + VRAM-guarded (`< 256 MiB`) CUDA dry-run harness for co-resident `TP=2` servers (live `:8888` GB10 run pending quiet slot)
+**Status:** Technical specification + measured CPU reference + live co-resident `GB10 sm_121` dry-run (`< 256 MiB` VRAM guard, `results/gb10_dryrun_sample.json`) for `TP=2` servers
 
 ---
 
 ## Abstract
 
-Integrating compressed GEMV kernels (`TCQ8`, `XBT1`) and exact branch-and-bound attention (`XPv4`) into a live streaming Tensor-Parallel (`TP=2`) inference backend requires separating headline BF16-relative speedups from real end-to-end gains against quantized serving baselines. This paper traces the complete clean-room provenance of `TCQ8` (`432.9 eff-GB/s`, `2.66×` vs BF16 on NVIDIA DGX Spark `GB10 sm_121`), applies a strict bandwidth-and-accuracy falsification model comparing `16.0 bpp` (BF16), `2.90 bpw` (Mode C `TP=2` EXL3), `2.375 bpp` (`TCQ8`), and `1.55 bpw` (One-Spark EXL3), and specifies a zero-dependency `< 256 MiB` VRAM-guarded single-layer micro-benchmark (`cuda/serve_layer_bench.cu` + dual AVX2/scalar `src/serve_bench_cpu.c`) plus the `TP=2` serving bridge ABI. On measured CPU reference runs (`results/cpu_avx2_sample.json`), `TCQ8` reaches `1.69×–1.87×` pure (`1.67×–1.70×` e2e incl. `FWHT-128`) vs BF16 with `cos = 0.9463–0.9500` (`rel_l2 = 0.312–0.323`), while `XPv4` attention (`D=128, C=16`) achieves `15.93×–31.56×` speedup on peaked attention (`99.61%–99.98%` chunks pruned, `max_err = 0.00e+00`) and honest `0.67×–1.02×` fallback on uniform adversarial KV (`0.00%` pruned, `max_err ≤ 3.91e-08`).
+Integrating compressed GEMV kernels (`TCQ8`, `XBT1`) and exact branch-and-bound attention (`XPv4`) into a live streaming Tensor-Parallel (`TP=2`) inference backend requires separating headline BF16-relative speedups from real end-to-end gains against quantized serving baselines. This paper traces the complete clean-room provenance of `TCQ8` (`432.9 eff-GB/s`, `2.66×` vs BF16 on NVIDIA DGX Spark `GB10 sm_121`), applies a strict bandwidth-and-accuracy falsification model comparing `16.0 bpp` (BF16), `2.90 bpw` (Mode C `TP=2` EXL3), `2.375 bpp` (`TCQ8`), and `1.55 bpw` (One-Spark EXL3), and specifies a zero-dependency `< 256 MiB` VRAM-guarded single-layer micro-benchmark (`cuda/serve_layer_bench.cu` + dual AVX2/scalar `src/serve_bench_cpu.c`) plus the `TP=2` serving bridge ABI. On measured CPU reference runs (`results/cpu_avx2_sample.json`), `TCQ8` reaches `1.69×–1.87×` pure (`1.67×–1.70×` e2e incl. `FWHT-128`) vs BF16 with `cos = 0.9463–0.9500` (`rel_l2 = 0.312–0.323`), while `XPv4` attention (`D=128, C=16`) achieves `15.93×–31.56×` speedup on peaked attention (`99.61%–99.98%` chunks pruned, `max_err = 0.00e+00`) and honest `0.67×–1.02×` fallback on uniform adversarial KV (`0.00%` pruned, `max_err ≤ 3.91e-08`). A live co-resident `GB10 sm_121` dry-run (`results/gb10_dryrun_sample.json`, `< 256 MiB` guard, synthetic Gaussian weights, 96% GPU occupancy) confirms the shape split: `TCQ8` reaches `423.7–460.1 eff-GB/s` (`1.71×–2.00×` pure / `1.65×–1.97×` e2e vs BF16) at `4096²–8192²` and drops to `0.88×` at `1024²`, `XBT1` reaches `1.45×–1.88×` at `≥4096²`, and `XPv4` attention yields `9.81×–13.40×` on peaked KV (`T = 32K–262K`, `max_err = 0.00e+00`) with `0.33×–0.44×` overhead on uniform KV.
 
 ---
 
@@ -51,7 +51,7 @@ Repository lineage inside `bahira/*`:
 | 2. AVX-512F `B5` | `bahira/xeno-arch` (`native/xib4_fused_quant.c`) | — | `TCQ8-AVX512-Direct`, register-only `VPERMPS` (zero L1 LUT), `22.85×` vs scalar (`2048²`) |
 | 3. `XVM v6` CPU | `bahira/xeno-osfs` (`osfs/vm/xvm_v6_cert.h`) | `94d49a8` | `XVM_CODEC_TCQ8`, zero-unpack virtual execution inside `2 MiB` window |
 | 4. `GB10` CUDA | `bahira/xeno-osfs` (`cuda/xvm_v6_dgx_spark.cu`) | `4dcaf96` | `k_tcq8_gemv`: 1 warp/row, `uint4` loads, L1-cached `__ldg` `float4` LUTs |
-| 5. `2.66×` log | `bahira/xeno-osfs/README.md`, `bahira/xeno/recipes/dgx-spark/RESULTS_DGX_SPARK_GB10.md` | `b38b0cc`, `988ccb2` | `sparks-1` (`GB10 sm_121`, CUDA `13.0.88`): **`432.9 eff-GB/s` (`2.66×` vs BF16)** at `8192²` |
+| 5. `2.66×` log | `bahira/xeno-osfs/README.md`, `bahira/xeno/recipes/dgx-spark/RESULTS_DGX_SPARK_GB10.md` | `b38b0cc`, `988ccb2` | DGX Spark (`GB10 sm_121`, CUDA `13.0.88`): **`432.9 eff-GB/s` (`2.66×` vs BF16)** at `8192²` |
 
 ---
 
@@ -107,9 +107,29 @@ Exact outputs recorded by `src/serve_bench_cpu.c` (`gcc -std=c99 -O3 -DNDEBUG -W
 | `65536` | `peaked` | `7.3173 ms` | `0.3224 ms` | **`22.69×`** | `99.98%` | `0.000e+00` |
 | `65536` | `uniform` (control) | `7.3880 ms` | `8.0890 ms` | `0.91×` | `0.00%` | `3.912e-08` |
 
-### 4.3 Archived DGX Spark `GB10 sm_121` Baseline (from `xeno-osfs` `b38b0cc`)
+### 4.3 Live Co-Resident DGX Spark `GB10 sm_121` Dry-Run (`results/gb10_dryrun_sample.json`)
 
-These figures are **not** re-measured in this CPU-only VM; they are cited verbatim from `bahira/xeno-osfs/README.md` (`b38b0cc`) and `bahira/xeno/recipes/dgx-spark/RESULTS_DGX_SPARK_GB10.md` (`988ccb2`):
+Measured on `NVIDIA GB10` (`sm_121`, CUDA `13.0.88`, `free_mib = 4740.9 / 124608.0`, `max_vram_mib = 256`, `headroom_mib = 128`, `reps = 3`) alongside the live resident `:8888` server (`96%` GPU utilization, `~115 GiB` RAM used). Weights are synthetic Gaussian (`σ = 0.02`) and attention is single-head (`D = 128, C = 16`).
+
+| Shape | `BF16` (`16.0 bpp`) | `XBT1` (`12.01 bpp`) | `TCQ8` pure / e2e (`2.375 bpp`) | `TCQ8` `cos` |
+| :--- | ---: | ---: | ---: | ---: |
+| `1024×1024` | `0.0096 ms` (`219.2 GB/s`) | `0.0097 ms` (`0.99×`, `err=3.87e-07`) | `0.0108 ms` (`0.88×`) / `0.0142 ms` (`0.67×`) | `0.9463` |
+| `4096×4096` | `0.1352 ms` (`248.1 GB/s`) | `0.0721 ms` (`1.88×`, `err=1.31e-06`) | `0.0792 ms` (`1.71×`) / `0.0819 ms` (`1.65×`) | `0.9500` |
+| `4096×11008` | `0.3985 ms` (`226.3 GB/s`) | `0.2555 ms` (`1.56×`, `err=3.34e-06`) | `0.2057 ms` (`1.94×`) / `0.2069 ms` (`1.93×`) | `0.9502` |
+| `8192×8192` | `0.5820 ms` (`230.6 GB/s`) | `0.4026 ms` (`1.45×`, `err=2.86e-06`) | `0.2917 ms` (`2.00×`) / `0.2948 ms` (`1.97×`) | `0.9502` |
+
+`XPv4` attention (`D=128, C=16`, `FP16`, single-head):
+
+| `T` | Peaked speedup | Chunks pruned | Uniform speedup (control) | `max_err` (both) |
+| ---: | ---: | ---: | ---: | ---: |
+| `4096` | `11.57×` | `99.61%` | `0.44×` | `0.00e+00` |
+| `32768` | `11.07×` | `99.95%` | `0.43×` | `0.00e+00` |
+| `131072` | `13.40×` | `99.99%` | `0.38×` | `0.00e+00` |
+| `262144` | `9.81×` | `99.99%` | `0.33×` | `0.00e+00` |
+
+### 4.4 Archived DGX Spark `GB10 sm_121` Baseline (from `xeno-osfs` `b38b0cc`)
+
+These figures are cited verbatim from the archived `bahira/xeno-osfs/README.md` (`b38b0cc`) and `bahira/xeno/recipes/dgx-spark/RESULTS_DGX_SPARK_GB10.md` (`988ccb2`) runs (different kernel variant; not re-measured by this harness):
 - `1024²`: `BF16 340.1 GB/s` | `XBT1 208.2 eff-GB/s` (`0.61×`, `err 5.96e-08`) | `TCQ8 204.4 eff-GB/s` (`0.60×`, `cos 0.9501`)
 - `4096²`: `XBT1 199.8 eff-GB/s` (**`1.26×`**) | `TCQ8 425.8 eff-GB/s` (**`2.68×`**, `cos 0.9482`)
 - `8192²`: `XBT1 209.4 eff-GB/s` (**`1.29×`**) | `TCQ8 432.9 eff-GB/s` (**`2.66×`**, `cos 0.9466`)
@@ -118,7 +138,7 @@ These figures are **not** re-measured in this CPU-only VM; they are cited verbat
 
 ## 5. Safe Dry-Run Protocol (`< 256 MiB` VRAM) & TP=2 Bridge Plan
 
-See [`docs/BRIDGE_SPEC_TP2.md`](docs/BRIDGE_SPEC_TP2.md) for the full ABI specification. Summary of recommended rollout order once `scripts/run_gb10_dryrun.sh` produces a live `GB10` receipt:
+See [`docs/BRIDGE_SPEC_TP2.md`](docs/BRIDGE_SPEC_TP2.md) for the full ABI specification. Summary of recommended rollout order now that `scripts/run_gb10_dryrun.sh` has produced a live `GB10` receipt (`results/gb10_dryrun_sample.json`):
 
 1. **`XPv4` KV-page pruning (`GO` candidate):** Zero weight-quality risk, exact tail bound (`exp(-18)`), highest payoff on long-context (`512K–1M`) streaming decode where KV bandwidth dominates.
 2. **`XBT1` (`1.29×` bit-exact):** Drop-in replacement *only* for unquantized BF16 matrices (`lm_head`, MoE routers, embeddings) where `max_err < 1e-5` and shape `≥ 4096²`.
@@ -128,9 +148,9 @@ See [`docs/BRIDGE_SPEC_TP2.md`](docs/BRIDGE_SPEC_TP2.md) for the full ABI specif
 
 ## 6. Honest Limits
 
-- **Live `:8888` `GB10` throughput unverified in this repo yet:** `cuda/serve_layer_bench.cu` is compiled in CI (`nvcc` `sm_75/80/90` + PTX `compute_90`) and ready to execute on `sparks-1` via `scripts/run_gb10_dryrun.sh`, but this environment has no GPU attached.
+- **Live `:8888` end-to-end throughput still unverified:** `results/gb10_dryrun_sample.json` measures isolated single-layer micro-benchmarks co-resident at `96%` GPU occupancy with synthetic Gaussian weights; it does not measure EXL3 baseline kernels or full-model token/s on `:8888`.
 - **Single-head, batch-1 attention micro-bench:** `k_attn_xpv4_fp16` uses 1 block of 128 threads (`B=1, H=1, FP16`). Production GQA FlashDecoding overlaps multiple heads/splits across SMs; treat the micro-bench as a pruning-ratio and bound-overhead gate before writing a multi-head kernel.
-- **Synthetic vs real weights:** Default shapes use Gaussian weights (`σ=0.02`); pass `--bf16-file <layer.bin> --shape R,C` on `sparks-1` to test real `DeepSeek-V4.1` / `Qwen4-35B` weight distributions and exception rates.
+- **Synthetic vs real weights:** Default shapes use Gaussian weights (`σ=0.02`); pass `--bf16-file <layer.bin> --shape R,C` on DGX Spark to test real `DeepSeek-V4.1` / `Qwen4-35B` weight distributions and exception rates.
 - **Single-threaded CPU reference:** `src/serve_bench_cpu.c` is intentionally single-threaded C99 to isolate per-core algorithm ratios and dual AVX2/scalar parity.
 
 ---
